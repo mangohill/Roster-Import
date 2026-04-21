@@ -1,0 +1,905 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Roster → Google Calendar</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=DM+Mono:wght@300;400;500&family=Syne:wght@400;600;700;800&display=swap');
+
+  :root {
+    --bg: #0d0f14;
+    --surface: #161920;
+    --surface2: #1e2230;
+    --border: #2a2f3d;
+    --accent: #4f8ef7;
+    --accent2: #f7824f;
+    --green: #4fc98e;
+    --orange: #f7a84f;
+    --red: #f7514f;
+    --text: #e8eaf0;
+    --muted: #6b7280;
+    --mono: 'DM Mono', monospace;
+    --sans: 'Syne', sans-serif;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--sans);
+    min-height: 100vh;
+    padding: 2rem 1rem;
+  }
+
+  /* Animated background grid */
+  body::before {
+    content: '';
+    position: fixed;
+    inset: 0;
+    background-image:
+      linear-gradient(rgba(79,142,247,0.03) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(79,142,247,0.03) 1px, transparent 1px);
+    background-size: 40px 40px;
+    pointer-events: none;
+    z-index: 0;
+  }
+
+  .container {
+    max-width: 760px;
+    margin: 0 auto;
+    position: relative;
+    z-index: 1;
+  }
+
+  header {
+    margin-bottom: 2.5rem;
+  }
+
+  .logo-row {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    margin-bottom: 0.5rem;
+  }
+
+  .logo-icon {
+    width: 36px;
+    height: 36px;
+    background: linear-gradient(135deg, var(--accent), var(--accent2));
+    border-radius: 8px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 1.1rem;
+  }
+
+  h1 {
+    font-size: 1.6rem;
+    font-weight: 800;
+    letter-spacing: -0.03em;
+    background: linear-gradient(90deg, var(--text), var(--accent));
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+    background-clip: text;
+  }
+
+  .subtitle {
+    font-family: var(--mono);
+    font-size: 0.75rem;
+    color: var(--muted);
+    letter-spacing: 0.05em;
+  }
+
+  /* Step cards */
+  .steps {
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+  }
+
+  .step {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 1.25rem 1.5rem;
+    position: relative;
+    transition: border-color 0.2s;
+  }
+
+  .step.active { border-color: var(--accent); }
+  .step.done { border-color: var(--green); }
+  .step.error { border-color: var(--red); }
+
+  .step-header {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    margin-bottom: 0.75rem;
+  }
+
+  .step-num {
+    width: 26px;
+    height: 26px;
+    border-radius: 50%;
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    font-family: var(--mono);
+    font-size: 0.7rem;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--muted);
+    flex-shrink: 0;
+  }
+
+  .step.active .step-num { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .step.done .step-num { background: var(--green); border-color: var(--green); color: #fff; }
+
+  .step-title {
+    font-size: 0.9rem;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+  }
+
+  .step-body { padding-left: 2.25rem; }
+
+  label {
+    display: block;
+    font-family: var(--mono);
+    font-size: 0.7rem;
+    color: var(--muted);
+    margin-bottom: 0.4rem;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+  }
+
+  input[type="text"], input[type="password"] {
+    width: 100%;
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    color: var(--text);
+    font-family: var(--mono);
+    font-size: 0.8rem;
+    padding: 0.6rem 0.8rem;
+    outline: none;
+    transition: border-color 0.2s;
+  }
+
+  input:focus { border-color: var(--accent); }
+
+  .hint {
+    font-family: var(--mono);
+    font-size: 0.68rem;
+    color: var(--muted);
+    margin-top: 0.4rem;
+    line-height: 1.5;
+  }
+
+  .hint a { color: var(--accent); text-decoration: none; }
+  .hint a:hover { text-decoration: underline; }
+
+  /* Upload zone */
+  .upload-zone {
+    border: 2px dashed var(--border);
+    border-radius: 10px;
+    padding: 2rem;
+    text-align: center;
+    cursor: pointer;
+    transition: all 0.2s;
+    position: relative;
+  }
+
+  .upload-zone:hover, .upload-zone.dragover {
+    border-color: var(--accent);
+    background: rgba(79,142,247,0.05);
+  }
+
+  .upload-zone input[type="file"] {
+    position: absolute;
+    inset: 0;
+    opacity: 0;
+    cursor: pointer;
+    width: 100%;
+    height: 100%;
+  }
+
+  .upload-icon { font-size: 2rem; margin-bottom: 0.5rem; }
+
+  .upload-label {
+    font-size: 0.85rem;
+    font-weight: 600;
+    color: var(--text);
+    margin-bottom: 0.25rem;
+  }
+
+  .upload-sublabel {
+    font-family: var(--mono);
+    font-size: 0.68rem;
+    color: var(--muted);
+  }
+
+  .preview-img {
+    max-width: 100%;
+    max-height: 200px;
+    border-radius: 8px;
+    margin-top: 0.75rem;
+    object-fit: contain;
+  }
+
+  /* Buttons */
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.65rem 1.25rem;
+    border-radius: 8px;
+    font-family: var(--sans);
+    font-size: 0.82rem;
+    font-weight: 700;
+    letter-spacing: 0.01em;
+    cursor: pointer;
+    border: none;
+    transition: all 0.15s;
+  }
+
+  .btn-primary {
+    background: var(--accent);
+    color: #fff;
+  }
+
+  .btn-primary:hover { background: #3a7ef0; transform: translateY(-1px); }
+  .btn-primary:disabled { opacity: 0.4; cursor: not-allowed; transform: none; }
+
+  .btn-success {
+    background: var(--green);
+    color: #0d0f14;
+  }
+
+  .btn-success:hover { background: #3ab87a; transform: translateY(-1px); }
+  .btn-success:disabled { opacity: 0.4; cursor: not-allowed; transform: none; }
+
+  .btn-outline {
+    background: transparent;
+    color: var(--text);
+    border: 1px solid var(--border);
+  }
+
+  .btn-outline:hover { border-color: var(--accent); color: var(--accent); }
+
+  .btn-row {
+    display: flex;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+    margin-top: 0.75rem;
+  }
+
+  /* Status / log */
+  .log {
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 0.75rem 1rem;
+    font-family: var(--mono);
+    font-size: 0.72rem;
+    line-height: 1.7;
+    max-height: 260px;
+    overflow-y: auto;
+    margin-top: 0.75rem;
+  }
+
+  .log-line { display: flex; gap: 0.5rem; }
+  .log-line.info .dot { color: var(--accent); }
+  .log-line.ok .dot { color: var(--green); }
+  .log-line.warn .dot { color: var(--orange); }
+  .log-line.err .dot { color: var(--red); }
+  .log-line .msg { color: var(--text); }
+  .log-line.err .msg { color: var(--red); }
+  .log-line.ok .msg { color: var(--green); }
+
+  /* Parsed events preview */
+  .events-preview {
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
+    margin-top: 0.75rem;
+    max-height: 320px;
+    overflow-y: auto;
+  }
+
+  .event-chip {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 0.45rem 0.75rem;
+    font-family: var(--mono);
+    font-size: 0.7rem;
+  }
+
+  .event-chip .dot {
+    width: 8px; height: 8px;
+    border-radius: 50%;
+    flex-shrink: 0;
+  }
+
+  .dot-blue { background: #4f8ef7; }
+  .dot-orange { background: #f7a84f; }
+  .dot-green { background: #4fc98e; }
+  .dot-red { background: #f7514f; }
+
+  .event-chip .date { color: var(--muted); min-width: 70px; }
+  .event-chip .title { color: var(--text); flex: 1; }
+
+  /* Progress bar */
+  .progress-wrap {
+    background: var(--surface2);
+    border-radius: 4px;
+    height: 4px;
+    overflow: hidden;
+    margin-top: 0.75rem;
+  }
+
+  .progress-bar {
+    height: 100%;
+    background: linear-gradient(90deg, var(--accent), var(--green));
+    border-radius: 4px;
+    transition: width 0.3s ease;
+    width: 0%;
+  }
+
+  .status-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    font-family: var(--mono);
+    font-size: 0.68rem;
+    padding: 0.25rem 0.6rem;
+    border-radius: 20px;
+    margin-top: 0.5rem;
+  }
+
+  .badge-waiting { background: rgba(107,114,128,0.2); color: var(--muted); }
+  .badge-working { background: rgba(79,142,247,0.15); color: var(--accent); }
+  .badge-done { background: rgba(79,201,142,0.15); color: var(--green); }
+  .badge-error { background: rgba(247,81,79,0.15); color: var(--red); }
+
+  .spinner {
+    width: 10px; height: 10px;
+    border: 2px solid currentColor;
+    border-top-color: transparent;
+    border-radius: 50%;
+    animation: spin 0.6s linear infinite;
+  }
+
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  .divider {
+    height: 1px;
+    background: var(--border);
+    margin: 1rem 0;
+  }
+
+  .summary-row {
+    display: flex;
+    gap: 1rem;
+    flex-wrap: wrap;
+    margin-top: 0.75rem;
+  }
+
+  .summary-stat {
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 0.6rem 1rem;
+    text-align: center;
+    flex: 1;
+    min-width: 80px;
+  }
+
+  .summary-stat .val {
+    font-size: 1.4rem;
+    font-weight: 800;
+    display: block;
+  }
+
+  .summary-stat .lbl {
+    font-family: var(--mono);
+    font-size: 0.62rem;
+    color: var(--muted);
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+  }
+
+  .val-blue { color: var(--accent); }
+  .val-orange { color: var(--orange); }
+  .val-green { color: var(--green); }
+  .val-red { color: var(--red); }
+
+  /* Scrollbar */
+  ::-webkit-scrollbar { width: 4px; height: 4px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 2px; }
+
+  .collapse-toggle {
+    background: none;
+    border: none;
+    color: var(--muted);
+    font-family: var(--mono);
+    font-size: 0.68rem;
+    cursor: pointer;
+    padding: 0;
+    margin-top: 0.4rem;
+    text-decoration: underline;
+  }
+
+  .collapse-toggle:hover { color: var(--accent); }
+
+  #events-section { display: none; }
+  #upload-section { display: none; }
+  #push-section { display: none; }
+</style>
+</head>
+<body>
+<div class="container">
+
+  <header>
+    <div class="logo-row">
+      <div class="logo-icon">✈</div>
+      <h1>Roster → Calendar</h1>
+    </div>
+    <p class="subtitle">// QantasLink roster image → Google Calendar events</p>
+  </header>
+
+  <div class="steps">
+
+    <!-- STEP 1: API Keys -->
+    <div class="step active" id="step1">
+      <div class="step-header">
+        <div class="step-num" id="s1num">1</div>
+        <div class="step-title">Configure API Keys</div>
+      </div>
+      <div class="step-body">
+        <div style="margin-bottom:1rem">
+          <label>Gemini API Key</label>
+          <input type="password" id="geminiKey" placeholder="AIza..." autocomplete="off">
+          <p class="hint">
+            Get a free key at <a href="https://aistudio.google.com/app/apikey" target="_blank">aistudio.google.com/app/apikey</a> — sign in with Google, click "Create API Key". No credit card needed.
+          </p>
+        </div>
+        <div style="margin-bottom:1rem">
+          <label>Google OAuth Client ID</label>
+          <input type="text" id="clientId" placeholder="xxxx.apps.googleusercontent.com" autocomplete="off">
+          <p class="hint">
+            Go to <a href="https://console.cloud.google.com/apis/credentials" target="_blank">console.cloud.google.com/apis/credentials</a> → Create OAuth 2.0 Client ID → Web Application → add <code style="color:var(--accent)">https://[your-username].github.io</code> as Authorised JS Origin. Enable the Google Calendar API in the same project.
+          </p>
+        </div>
+        <button class="btn btn-primary" onclick="saveKeys()">Save & Continue →</button>
+      </div>
+    </div>
+
+    <!-- STEP 2: Google Sign In -->
+    <div class="step" id="step2">
+      <div class="step-header">
+        <div class="step-num" id="s2num">2</div>
+        <div class="step-title">Sign in to Google Calendar</div>
+      </div>
+      <div class="step-body">
+        <p style="font-size:0.82rem;color:var(--muted);margin-bottom:0.75rem;">Authorise this tool to create events in your Google Calendar.</p>
+        <button class="btn btn-outline" id="authBtn" onclick="startAuth()">
+          <span>🔑</span> Sign in with Google
+        </button>
+        <div class="status-badge badge-waiting" id="authStatus">
+          <span>○</span> Not signed in
+        </div>
+      </div>
+    </div>
+
+    <!-- STEP 3: Upload Roster -->
+    <div class="step" id="step3">
+      <div class="step-header">
+        <div class="step-num" id="s3num">3</div>
+        <div class="step-title">Upload Roster Screenshot</div>
+      </div>
+      <div class="step-body" id="upload-section">
+        <div class="upload-zone" id="dropZone">
+          <input type="file" id="rosterFile" accept="image/*" onchange="handleFile(event)">
+          <div class="upload-icon">📋</div>
+          <div class="upload-label">Drop roster screenshot here</div>
+          <div class="upload-sublabel">PNG, JPG — full page screenshot works best</div>
+        </div>
+        <img id="previewImg" class="preview-img" style="display:none">
+        <div class="btn-row">
+          <button class="btn btn-primary" id="parseBtn" onclick="parseRoster()" disabled>
+            <span id="parseBtnIcon">🔍</span> Parse Roster with AI
+          </button>
+        </div>
+        <div class="status-badge badge-waiting" id="parseStatus">
+          <span>○</span> Waiting for image
+        </div>
+        <div class="log" id="parseLog" style="display:none"></div>
+      </div>
+    </div>
+
+    <!-- STEP 4: Review Events -->
+    <div class="step" id="step4">
+      <div class="step-header">
+        <div class="step-num" id="s4num">4</div>
+        <div class="step-title">Review Parsed Events</div>
+      </div>
+      <div class="step-body" id="events-section">
+        <div class="summary-row" id="summaryRow"></div>
+        <div class="divider"></div>
+        <div class="events-preview" id="eventsPreview"></div>
+        <div class="btn-row" style="margin-top:1rem">
+          <button class="btn btn-outline" onclick="goBackToUpload()">← Re-upload</button>
+          <button class="btn btn-success" onclick="pushToCalendar()" id="pushBtn">
+            📅 Push to Google Calendar
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- STEP 5: Push to Calendar -->
+    <div class="step" id="step5">
+      <div class="step-header">
+        <div class="step-num" id="s5num">5</div>
+        <div class="step-title">Pushing to Google Calendar</div>
+      </div>
+      <div class="step-body" id="push-section">
+        <div class="progress-wrap">
+          <div class="progress-bar" id="progressBar"></div>
+        </div>
+        <div class="status-badge badge-waiting" id="pushStatus">
+          <span>○</span> Ready
+        </div>
+        <div class="log" id="pushLog"></div>
+      </div>
+    </div>
+
+  </div>
+</div>
+
+<!-- Google Identity Services -->
+<script src="https://accounts.google.com/gsi/client" async defer></script>
+
+<script>
+// ─── State ───────────────────────────────────────────────
+let geminiApiKey = '';
+let oauthClientId = '';
+let accessToken = '';
+let parsedEvents = [];
+let tokenClient = null;
+
+// ─── Helpers ─────────────────────────────────────────────
+function log(containerId, msg, type='info') {
+  const el = document.getElementById(containerId);
+  el.style.display = 'block';
+  const line = document.createElement('div');
+  line.className = `log-line ${type}`;
+  const dots = {info:'›', ok:'✓', warn:'⚠', err:'✗'};
+  line.innerHTML = `<span class="dot">${dots[type]||'›'}</span><span class="msg">${msg}</span>`;
+  el.appendChild(line);
+  el.scrollTop = el.scrollHeight;
+}
+
+function setStatus(id, text, type) {
+  const el = document.getElementById(id);
+  const icons = {waiting:'○', working:'●', done:'✓', error:'✗'};
+  const badges = {waiting:'badge-waiting', working:'badge-working', done:'badge-done', error:'badge-error'};
+  el.className = `status-badge ${badges[type]}`;
+  if (type === 'working') {
+    el.innerHTML = `<span class="spinner"></span> ${text}`;
+  } else {
+    el.innerHTML = `<span>${icons[type]}</span> ${text}`;
+  }
+}
+
+function activateStep(n) {
+  for (let i = 1; i <= 5; i++) {
+    document.getElementById(`step${i}`).className = 'step';
+  }
+  document.getElementById(`step${n}`).className = 'step active';
+}
+
+function markDone(n) {
+  document.getElementById(`step${n}`).className = 'step done';
+  document.getElementById(`s${n}num`).textContent = '✓';
+}
+
+// ─── Step 1: Save Keys ────────────────────────────────────
+function saveKeys() {
+  const gk = document.getElementById('geminiKey').value.trim();
+  const ci = document.getElementById('clientId').value.trim();
+  if (!gk || !ci) { alert('Please enter both keys.'); return; }
+  geminiApiKey = gk;
+  oauthClientId = ci;
+  markDone(1);
+  activateStep(2);
+  initGoogleAuth();
+}
+
+// ─── Step 2: Google OAuth ─────────────────────────────────
+function initGoogleAuth() {
+  // Wait for GSI library
+  const wait = setInterval(() => {
+    if (window.google && window.google.accounts) {
+      clearInterval(wait);
+      tokenClient = google.accounts.oauth2.initTokenClient({
+        client_id: oauthClientId,
+        scope: 'https://www.googleapis.com/auth/calendar.events',
+        callback: handleAuthResponse,
+      });
+    }
+  }, 200);
+}
+
+function startAuth() {
+  if (!tokenClient) { alert('OAuth not ready yet, please wait a moment.'); return; }
+  setStatus('authStatus', 'Waiting for Google sign-in...', 'working');
+  tokenClient.requestAccessToken();
+}
+
+function handleAuthResponse(resp) {
+  if (resp.error) {
+    setStatus('authStatus', 'Sign-in failed: ' + resp.error, 'error');
+    return;
+  }
+  accessToken = resp.access_token;
+  setStatus('authStatus', 'Signed in ✓', 'done');
+  document.getElementById('authBtn').textContent = '✓ Signed in';
+  document.getElementById('authBtn').disabled = true;
+  markDone(2);
+  activateStep(3);
+  document.getElementById('upload-section').style.display = 'block';
+}
+
+// ─── Step 3: Upload & Parse ───────────────────────────────
+let imageBase64 = '';
+let imageMime = '';
+
+function handleFile(event) {
+  const file = event.target.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = e => {
+    const dataUrl = e.target.result;
+    imageBase64 = dataUrl.split(',')[1];
+    imageMime = file.type;
+    document.getElementById('previewImg').src = dataUrl;
+    document.getElementById('previewImg').style.display = 'block';
+    document.getElementById('parseBtn').disabled = false;
+    setStatus('parseStatus', 'Image loaded — ready to parse', 'done');
+  };
+  reader.readAsDataURL(file);
+}
+
+// Drag and drop
+const dz = document.getElementById('dropZone');
+dz.addEventListener('dragover', e => { e.preventDefault(); dz.classList.add('dragover'); });
+dz.addEventListener('dragleave', () => dz.classList.remove('dragover'));
+dz.addEventListener('drop', e => {
+  e.preventDefault();
+  dz.classList.remove('dragover');
+  const file = e.dataTransfer.files[0];
+  if (file) {
+    document.getElementById('rosterFile').files = e.dataTransfer.files;
+    handleFile({target:{files:[file]}});
+  }
+});
+
+const SYSTEM_PROMPT = `You are parsing a QantasLink crew roster screenshot. Extract ALL duty days and return ONLY a JSON array.
+
+Rules:
+- Sign On = Report time (the "Report" column). If Report is blank on a sector row, use the pairing's first Report time.
+- Sign Off = ACY Deb (debrief) time exactly. NEVER add minutes to it.
+- If ACY Deb is blank, use arrival time + 15 minutes.
+- Reserve days (codes like 6R-F-Q4, 10R-F-Q4, 4R-F-Q4, 3R-F-Q4, 2R-F-Q4): use roster window start/end exactly — NO +15min.
+- DO days: type="dayoff", no times needed.
+- For multi-sector pairings that end at a port with a hotel (layover away from base): create an overnight gap event from sign-off to the next day's sign-on.
+- Flight/duty days: type="duty"
+- Reserve days: type="reserve"
+- Day off: type="dayoff"
+- Overnight gap: type="gap"
+- All times are Australia/Brisbane (AEST UTC+10).
+- colorId: duty="9" (Blueberry/blue), reserve="6" (Tangerine/orange), dayoff="2" (Sage/green), gap="6" (Tangerine/orange)
+- For title: duty → "🔵 Duty | Sign On HH:MM – Sign Off HH:MM", reserve → "🟧 Reserve | Sign On HH:MM – Sign Off HH:MM", dayoff → "🟢 Day Off", gap → "🟠 Overnight Gap – [PORT] Layover"
+- description: include report time, flight numbers and routes, debrief time, hotel if applicable.
+
+Return ONLY valid JSON array, no markdown, no explanation. Format:
+[
+  {
+    "date": "2026-04-20",
+    "type": "duty",
+    "title": "🔵 Duty | Sign On 06:00 – Sign Off 12:00",
+    "start": "2026-04-20T06:00:00+10:00",
+    "end": "2026-04-20T12:00:00+10:00",
+    "description": "Report: 06:00 | ...",
+    "colorId": "9",
+    "allDay": false
+  }
+]`;
+
+async function parseRoster() {
+  const btn = document.getElementById('parseBtn');
+  btn.disabled = true;
+  btn.innerHTML = '<span class="spinner"></span> Parsing…';
+  setStatus('parseStatus', 'Sending to Gemini AI…', 'working');
+  log('parseLog', 'Sending roster image to Gemini 1.5 Flash…', 'info');
+
+  try {
+    const response = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=${geminiApiKey}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{
+            parts: [
+              { text: SYSTEM_PROMPT },
+              { inline_data: { mime_type: imageMime, data: imageBase64 } }
+            ]
+          }],
+          generationConfig: { temperature: 0.1, maxOutputTokens: 8192 }
+        })
+      }
+    );
+
+    if (!response.ok) {
+      const err = await response.json();
+      throw new Error(err.error?.message || response.statusText);
+    }
+
+    const data = await response.json();
+    let raw = data.candidates?.[0]?.content?.parts?.[0]?.text || '';
+    log('parseLog', 'Response received — parsing JSON…', 'info');
+
+    // Strip markdown code fences if present
+    raw = raw.replace(/```json\s*/gi, '').replace(/```\s*/g, '').trim();
+
+    parsedEvents = JSON.parse(raw);
+    log('parseLog', `Extracted ${parsedEvents.length} events`, 'ok');
+
+    setStatus('parseStatus', `Parsed ${parsedEvents.length} events`, 'done');
+    btn.innerHTML = '✓ Parsed';
+    markDone(3);
+    showEventsPreview();
+
+  } catch(e) {
+    log('parseLog', 'Error: ' + e.message, 'err');
+    setStatus('parseStatus', 'Parse failed — check log', 'error');
+    document.getElementById('step3').className = 'step error';
+    btn.disabled = false;
+    btn.innerHTML = '🔍 Retry Parse';
+  }
+}
+
+// ─── Step 4: Preview Events ───────────────────────────────
+function showEventsPreview() {
+  activateStep(4);
+  document.getElementById('events-section').style.display = 'block';
+
+  const counts = { duty:0, reserve:0, dayoff:0, gap:0 };
+  parsedEvents.forEach(e => { if (counts[e.type] !== undefined) counts[e.type]++; });
+
+  document.getElementById('summaryRow').innerHTML = `
+    <div class="summary-stat"><span class="val val-blue">${counts.duty}</span><span class="lbl">Duty Days</span></div>
+    <div class="summary-stat"><span class="val val-orange">${counts.reserve}</span><span class="lbl">Reserve</span></div>
+    <div class="summary-stat"><span class="val val-green">${counts.dayoff}</span><span class="lbl">Days Off</span></div>
+    <div class="summary-stat"><span class="val val-red">${counts.gap}</span><span class="lbl">Overnight Gaps</span></div>
+  `;
+
+  const dotClass = { duty:'dot-blue', reserve:'dot-orange', dayoff:'dot-green', gap:'dot-red' };
+  const preview = document.getElementById('eventsPreview');
+  preview.innerHTML = '';
+  parsedEvents.forEach(ev => {
+    const chip = document.createElement('div');
+    chip.className = 'event-chip';
+    const dateStr = ev.date || ev.start?.substring(0,10) || '';
+    chip.innerHTML = `
+      <span class="dot ${dotClass[ev.type]||'dot-blue'}"></span>
+      <span class="date">${dateStr}</span>
+      <span class="title">${ev.title}</span>
+    `;
+    preview.appendChild(chip);
+  });
+}
+
+function goBackToUpload() {
+  activateStep(3);
+  document.getElementById('step4').className = 'step';
+  document.getElementById('events-section').style.display = 'none';
+  document.getElementById('parseBtn').disabled = false;
+  document.getElementById('parseBtn').innerHTML = '🔍 Parse Roster with AI';
+  document.getElementById('parseLog').innerHTML = '';
+  document.getElementById('parseLog').style.display = 'none';
+  setStatus('parseStatus', 'Waiting for image', 'waiting');
+  parsedEvents = [];
+}
+
+// ─── Step 5: Push to Calendar ─────────────────────────────
+async function pushToCalendar() {
+  if (!accessToken) { alert('Please sign in to Google first (Step 2).'); return; }
+  if (parsedEvents.length === 0) { alert('No events to push.'); return; }
+
+  document.getElementById('pushBtn').disabled = true;
+  activateStep(5);
+  document.getElementById('push-section').style.display = 'block';
+
+  const total = parsedEvents.length;
+  let done = 0, errors = 0;
+
+  setStatus('pushStatus', `Pushing 0 / ${total}…`, 'working');
+  log('pushLog', `Starting — ${total} events to create`, 'info');
+
+  for (const ev of parsedEvents) {
+    try {
+      const body = {
+        summary: ev.title,
+        description: ev.description || '',
+        colorId: ev.colorId || '9',
+      };
+
+      if (ev.allDay) {
+        body.start = { date: ev.date };
+        body.end = { date: nextDate(ev.date) };
+      } else {
+        body.start = { dateTime: ev.start, timeZone: 'Australia/Brisbane' };
+        body.end = { dateTime: ev.end, timeZone: 'Australia/Brisbane' };
+      }
+
+      const resp = await fetch(
+        'https://www.googleapis.com/calendar/v3/calendars/primary/events',
+        {
+          method: 'POST',
+          headers: {
+            'Authorization': `Bearer ${accessToken}`,
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify(body)
+        }
+      );
+
+      if (!resp.ok) {
+        const err = await resp.json();
+        throw new Error(err.error?.message || resp.statusText);
+      }
+
+      done++;
+      const pct = Math.round((done / total) * 100);
+      document.getElementById('progressBar').style.width = pct + '%';
+      setStatus('pushStatus', `Pushing ${done} / ${total}…`, 'working');
+      log('pushLog', `✓ ${ev.title}`, 'ok');
+
+      // Small delay to avoid rate limiting
+      await new Promise(r => setTimeout(r, 120));
+
+    } catch(e) {
+      errors++;
+      log('pushLog', `✗ ${ev.title} — ${e.message}`, 'err');
+    }
+  }
+
+  if (errors === 0) {
+    setStatus('pushStatus', `All ${done} events created!`, 'done');
+    log('pushLog', `Done! ${done} events added to Google Calendar.`, 'ok');
+    markDone(5);
+    document.getElementById('step5').className = 'step done';
+  } else {
+    setStatus('pushStatus', `${done} created, ${errors} failed`, 'error');
+    log('pushLog', `Finished with ${errors} error(s). Re-run to retry.`, 'warn');
+  }
+}
+
+function nextDate(dateStr) {
+  const d = new Date(dateStr);
+  d.setDate(d.getDate() + 1);
+  return d.toISOString().substring(0,10);
+}
+</script>
+</body>
+</html>
