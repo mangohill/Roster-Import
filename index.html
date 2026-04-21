@@ -478,7 +478,10 @@
             Go to <a href="https://console.cloud.google.com/apis/credentials" target="_blank">console.cloud.google.com/apis/credentials</a> → Create OAuth 2.0 Client ID → Web Application → add <code style="color:var(--accent)">https://[your-username].github.io</code> as Authorised JS Origin. Enable the Google Calendar API in the same project.
           </p>
         </div>
-        <button class="btn btn-primary" onclick="saveKeys()">Save & Continue →</button>
+        <div class="btn-row">
+          <button class="btn btn-primary" onclick="saveKeys()">Save & Continue →</button>
+          <button class="btn btn-outline" onclick="clearKeys()">🗑 Clear Saved Keys</button>
+        </div>
       </div>
     </div>
 
@@ -611,6 +614,27 @@ function markDone(n) {
   document.getElementById(`s${n}num`).textContent = '✓';
 }
 
+// ─── Auto-load saved keys on page open ───────────────────
+window.addEventListener('DOMContentLoaded', () => {
+  const savedGemini = localStorage.getItem('roster_gemini_key');
+  const savedClient = localStorage.getItem('roster_oauth_client');
+  if (savedGemini) document.getElementById('geminiKey').value = savedGemini;
+  if (savedClient) document.getElementById('clientId').value = savedClient;
+  if (savedGemini && savedClient) {
+    geminiApiKey = savedGemini;
+    oauthClientId = savedClient;
+    // Auto-advance past step 1
+    markDone(1);
+    activateStep(2);
+    initGoogleAuth();
+    // Show a small notice
+    const hint = document.createElement('p');
+    hint.style.cssText = 'font-family:var(--mono);font-size:0.68rem;color:var(--green);margin-top:0.4rem;';
+    hint.textContent = '✓ Keys loaded from saved settings';
+    document.getElementById('step1').querySelector('.step-body').appendChild(hint);
+  }
+});
+
 // ─── Step 1: Save Keys ────────────────────────────────────
 function saveKeys() {
   const gk = document.getElementById('geminiKey').value.trim();
@@ -618,9 +642,23 @@ function saveKeys() {
   if (!gk || !ci) { alert('Please enter both keys.'); return; }
   geminiApiKey = gk;
   oauthClientId = ci;
+  // Persist to localStorage so they survive page closes
+  localStorage.setItem('roster_gemini_key', gk);
+  localStorage.setItem('roster_oauth_client', ci);
   markDone(1);
   activateStep(2);
   initGoogleAuth();
+}
+
+// ─── Clear saved keys ─────────────────────────────────────
+function clearKeys() {
+  localStorage.removeItem('roster_gemini_key');
+  localStorage.removeItem('roster_oauth_client');
+  document.getElementById('geminiKey').value = '';
+  document.getElementById('clientId').value = '';
+  geminiApiKey = '';
+  oauthClientId = '';
+  alert('Saved keys cleared.');
 }
 
 // ─── Step 2: Google OAuth ─────────────────────────────────
