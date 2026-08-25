@@ -816,7 +816,7 @@ async function parseRoster() {
           }],
           generationConfig: {
             temperature: 0.1,
-            maxOutputTokens: 8192,
+            maxOutputTokens: 65536,
             responseMimeType: "application/json",
             responseSchema: responseSchema
           }
@@ -830,14 +830,25 @@ async function parseRoster() {
     }
 
     const data = await response.json();
-    let raw = data.candidates?.[0]?.content?.parts?.[0]?.text || '';
+    const candidate = data.candidates?.[0];
+    let raw = candidate?.content?.parts?.[0]?.text || '';
     log('parseLog', 'Response received — parsing JSON…', 'info');
+
+    if (candidate?.finishReason === 'MAX_TOKENS') {
+      throw new Error('Response was cut off (roster too large for one request). Try cropping the screenshot to fewer days, or splitting it into two uploads.');
+    }
 
     // Structured output mode returns clean JSON directly, but strip any
     // stray markdown fences as a safety net in case of a model fallback.
     raw = raw.replace(/```json\s*/gi, '').replace(/```\s*/g, '').trim();
 
-    parsedEvents = JSON.parse(raw);
+    let parsed;
+    try {
+      parsed = JSON.parse(raw);
+    } catch (parseErr) {
+      throw new Error('Gemini returned malformed JSON (' + parseErr.message + '). This usually means the response was truncated — try again or use a smaller/clearer screenshot.');
+    }
+    parsedEvents = parsed;
     log('parseLog', `Extracted ${parsedEvents.length} events`, 'ok');
 
     setStatus('parseStatus', `Parsed ${parsedEvents.length} events`, 'done');
