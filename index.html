@@ -730,13 +730,26 @@ function handleFile(event) {
   if (!file) return;
   const reader = new FileReader();
   reader.onload = e => {
-    const dataUrl = e.target.result;
-    imageBase64 = dataUrl.split(',')[1];
-    imageMime = file.type;
-    document.getElementById('previewImg').src = dataUrl;
-    document.getElementById('previewImg').style.display = 'block';
-    document.getElementById('parseBtn').disabled = false;
-    setStatus('parseStatus', 'Image loaded — ready to parse', 'done');
+    const img = new Image();
+    img.onload = () => {
+      // Shrink large photos (iPad photos can be several MB) so the request
+      // doesn't drop on mobile networks. Roster text stays readable at 2400px.
+      const MAX = 2400;
+      const scale = Math.min(1, MAX / Math.max(img.width, img.height));
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.round(img.width * scale);
+      canvas.height = Math.round(img.height * scale);
+      canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+      const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
+      imageBase64 = dataUrl.split(',')[1];
+      imageMime = 'image/jpeg';
+      document.getElementById('previewImg').src = dataUrl;
+      document.getElementById('previewImg').style.display = 'block';
+      document.getElementById('parseBtn').disabled = false;
+      setStatus('parseStatus', 'Image loaded — ready to parse', 'done');
+    };
+    img.onerror = () => setStatus('parseStatus', 'Could not read that image', 'error');
+    img.src = e.target.result;
   };
   reader.readAsDataURL(file);
 }
@@ -787,6 +800,24 @@ Return ONLY valid JSON array, no markdown, no explanation. Format:
   }
 ]`;
 
+// Retries on network drops ("Load failed"), 429 and 5xx with backoff
+async function fetchWithRetry(url, options, tries = 4) {
+  for (let i = 1; i <= tries; i++) {
+    try {
+      const res = await fetch(url, options);
+      if ((res.status === 429 || res.status >= 500) && i < tries) {
+        log('parseLog', `Gemini busy (${res.status}) — retrying (${i}/${tries - 1})…`, 'info');
+      } else {
+        return res;
+      }
+    } catch (err) {
+      if (i === tries) throw new Error('Network request failed after ' + tries + ' attempts. Check your connection, disable any content blocker for this page, and keep this tab open while it parses.');
+      log('parseLog', `Connection dropped — retrying (${i}/${tries - 1})…`, 'info');
+    }
+    await new Promise(r => setTimeout(r, 2000 * i));
+  }
+}
+
 async function parseRoster() {
   const btn = document.getElementById('parseBtn');
   btn.disabled = true;
@@ -816,7 +847,7 @@ async function parseRoster() {
   };
 
   try {
-    const response = await fetch(
+    const response = await fetchWithRetry(
       `https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent?key=${geminiApiKey}`,
       {
         method: 'POST',
