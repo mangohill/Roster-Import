@@ -768,33 +768,36 @@ dz.addEventListener('drop', e => {
   }
 });
 
-const SYSTEM_PROMPT = `You are parsing a QantasLink crew roster screenshot. Extract ALL duty days and return ONLY a JSON array.
+const SYSTEM_PROMPT = `You are parsing a QantasLink crew roster table. Columns: Date, Pairing/Activity, Report, Item, Opt Rank, WT, ACY Rep, Dep, Arr, ACY Deb, Debrief, FH, FHC, DH, BDH, SDC, A/C Type, Hotel, Assignment Comments.
 
-Rules:
-- Sign On = Report time (the "Report" column). If Report is blank on a sector row, use the pairing's first Report time.
-- Sign Off = ACY Deb (debrief) time exactly. NEVER add minutes to it.
-- If ACY Deb is blank, use arrival time + 15 minutes.
-- Reserve days (codes like 6R-F-Q4, 10R-F-Q4, 4R-F-Q4, 3R-F-Q4, 2R-F-Q4): use roster window start/end exactly — NO +15min.
-- DO days: type="dayoff", no times needed.
-- For multi-sector pairings that end at a port with a hotel (layover away from base): create an overnight gap event from sign-off to the next day's sign-on.
-- Flight/duty days: type="duty"
-- Reserve days: type="reserve"
-- Day off: type="dayoff"
-- Overnight gap: type="gap"
-- All times are Australia/Brisbane (AEST UTC+10).
-- colorId: duty="9" (Blueberry/blue), reserve="6" (Tangerine/orange), dayoff="2" (Sage/green), gap="6" (Tangerine/orange)
-- For title: duty → "🔵 Duty | Sign On HH:MM – Sign Off HH:MM", reserve → "🟧 Reserve | Sign On HH:MM – Sign Off HH:MM", dayoff → "🟢 Day Off", gap → "🟠 Overnight Gap – [PORT] Layover"
-- description: include report time, flight numbers and routes, debrief time, hotel if applicable.
+Extract EVERY date in the roster, from the first row to the last row, and return ONLY a JSON array. The table may be split into several sections or pages. A duty day can continue across a section break, so always merge rows that share the same date. Do not stop early and do not skip dates.
 
-Return ONLY valid JSON array, no markdown, no explanation. Format:
+Output one event per calendar date (duty, reserve or day off), plus one overnight-gap event for every layover.
+
+How to read the table:
+- Dates are DD-Mon-YYYY. Convert to YYYY-MM-DD using the year printed on the row (the roster can cross a year boundary).
+- A duty day has one row per sector, all with the same date. Sign On = the Report value on the first row of that date. Sign Off = the Debrief column value on the last row of that date (it is the only row with a debrief). Use it exactly and NEVER add minutes.
+- Every row of the date belongs to that duty day: flights (QFxxxx), positioning sectors (WT = PX) and other items such as CAI.
+- If Debrief is blank on the last row of a duty day, use that row's Arr time + 15 minutes.
+- Reserve days: Pairing/Activity looks like 6R-F-Q4, 4R-F-Q4 or 2R-F-Q4. Use the Dep time as start and the Arr/Debrief time as end, exactly, with NO +15 minutes. type="reserve".
+- DO in Pairing/Activity = day off: type="dayoff", allDay=true, omit start and end.
+- Layover: if the last row of a duty day arrives at a port other than BNE, create a type="gap" event from that day's Sign Off to the Sign On (Report time) of the next duty day. Put it on the date the layover starts. Include the hotel from the last row of that day if listed.
+- All times are Australia/Brisbane, offset +10:00.
+- colorId: duty="9", reserve="6", dayoff="2", gap="6".
+- title: duty -> "🔵 Duty | Sign On HH:MM – Sign Off HH:MM"; reserve -> "🟧 Reserve | Sign On HH:MM – Sign Off HH:MM"; dayoff -> "🟢 Day Off"; gap -> "🟠 Overnight Gap – PORT Layover".
+- description: Report time, each sector like "QF2353 TSV 14:20 – MKY 15:20" (add "(positioning)" for PX sectors), debrief time, and hotel if applicable.
+
+Worked example. The roster has 28-Dec-2026 with one row: Report 16:50, QF1796, WT PX, BNE 17:50 to TSV 19:50, Debrief 20:05, hotel The Ville Resort. The next duty date, 29-Dec-2026, has Report 13:35. This produces two events: a duty event 2026-12-28T16:50 to 2026-12-28T20:05, and a gap event 2026-12-28T20:05 to 2026-12-29T13:35 titled "🟠 Overnight Gap – TSV Layover" with the hotel in the description.
+
+Return ONLY a valid JSON array. Format:
 [
   {
-    "date": "2026-04-20",
+    "date": "2026-12-28",
     "type": "duty",
-    "title": "🔵 Duty | Sign On 06:00 – Sign Off 12:00",
-    "start": "2026-04-20T06:00:00+10:00",
-    "end": "2026-04-20T12:00:00+10:00",
-    "description": "Report: 06:00 | ...",
+    "title": "🔵 Duty | Sign On 16:50 – Sign Off 20:05",
+    "start": "2026-12-28T16:50:00+10:00",
+    "end": "2026-12-28T20:05:00+10:00",
+    "description": "Report: 16:50 | QF1796 BNE 17:50 – TSV 19:50 (positioning) | Debrief: 20:05",
     "colorId": "9",
     "allDay": false
   }
@@ -860,7 +863,6 @@ async function parseRoster() {
             ]
           }],
           generationConfig: {
-            temperature: 0.1,
             maxOutputTokens: 65536,
             responseMimeType: "application/json",
             responseSchema: responseSchema
@@ -894,6 +896,7 @@ async function parseRoster() {
       throw new Error('Gemini returned malformed JSON (' + parseErr.message + '). This usually means the response was truncated — try again or use a smaller/clearer screenshot.');
     }
     parsedEvents = parsed;
+    if (parsedEvents.length < 7) log('parseLog', 'Only ' + parsedEvents.length + ' events found — a full roster normally has many more. Re-run the parse if this looks short.', 'info');
     log('parseLog', `Extracted ${parsedEvents.length} events`, 'ok');
 
     setStatus('parseStatus', `Parsed ${parsedEvents.length} events`, 'done');
@@ -953,6 +956,62 @@ function goBackToUpload() {
   parsedEvents = [];
 }
 
+// ─── Push helpers ─────────────────────────────────────────
+// Rebuild clean RFC3339 start/end (Brisbane +10:00) so a oddly formatted
+// model response can't make Google reject the event.
+function normaliseEvent(ev) {
+  if (ev.allDay) return ev;
+  const grab = str => {
+    const m = /(\d{4}-\d{2}-\d{2})[T ](\d{1,2}):(\d{2})/.exec(str || '');
+    return m ? { d: m[1], h: m[2].padStart(2, '0'), m: m[3] } : null;
+  };
+  let st = grab(ev.start), en = grab(ev.end);
+  if (!st || !en) {
+    // Fall back to the "Sign On HH:MM – Sign Off HH:MM" times in the title
+    const t = /(\d{1,2}):(\d{2}).*?(\d{1,2}):(\d{2})/.exec(ev.title || '');
+    if (t) {
+      st = st || { d: ev.date, h: t[1].padStart(2, '0'), m: t[2] };
+      en = en || { d: ev.date, h: t[3].padStart(2, '0'), m: t[4] };
+    }
+  }
+  if (!st || !en) return null;
+  ev.start = `${st.d}T${st.h}:${st.m}:00+10:00`;
+  ev.end = `${en.d}T${en.h}:${en.m}:00+10:00`;
+  if (Date.parse(ev.end) <= Date.parse(ev.start)) {
+    ev.end = `${nextDate(en.d)}T${en.h}:${en.m}:00+10:00`;
+  }
+  return ev;
+}
+
+function eventKey(ev) {
+  return ev.allDay ? `${ev.title}|${ev.date}` : `${ev.title}|${Date.parse(ev.start)}`;
+}
+
+// Look up events already in the calendar for this period so re-runs never duplicate
+async function loadExistingKeys(events) {
+  const keys = new Set();
+  try {
+    const dates = events.map(e => e.date).sort();
+    const timeMin = new Date(dates[0] + 'T00:00:00+10:00').toISOString();
+    const timeMax = new Date(nextDate(nextDate(dates[dates.length - 1])) + 'T00:00:00+10:00').toISOString();
+    let pageToken = '';
+    do {
+      const url = 'https://www.googleapis.com/calendar/v3/calendars/primary/events?singleEvents=true&maxResults=250'
+        + '&timeMin=' + encodeURIComponent(timeMin) + '&timeMax=' + encodeURIComponent(timeMax)
+        + (pageToken ? '&pageToken=' + encodeURIComponent(pageToken) : '');
+      const r = await fetch(url, { headers: { 'Authorization': `Bearer ${accessToken}` } });
+      if (!r.ok) return keys; // duplicate check is best-effort
+      const j = await r.json();
+      for (const it of j.items || []) {
+        const when = it.start?.dateTime ? new Date(it.start.dateTime).getTime() : it.start?.date;
+        keys.add(`${it.summary}|${when}`);
+      }
+      pageToken = j.nextPageToken || '';
+    } while (pageToken);
+  } catch (e) { /* ignore, push anyway */ }
+  return keys;
+}
+
 // ─── Step 5: Push to Calendar ─────────────────────────────
 async function pushToCalendar() {
   if (!accessToken) { alert('Please sign in to Google first (Step 2).'); return; }
@@ -962,14 +1021,31 @@ async function pushToCalendar() {
   activateStep(5);
   document.getElementById('push-section').style.display = 'block';
 
-  const total = parsedEvents.length;
-  let done = 0, errors = 0;
+  let done = 0, errors = 0, skipped = 0;
+  const events = [];
+  for (const raw of parsedEvents) {
+    const ev = normaliseEvent(raw);
+    if (!ev) {
+      errors++;
+      log('pushLog', `✗ ${raw.title} — could not work out start/end times`, 'err');
+      continue;
+    }
+    events.push(ev);
+  }
+  const total = events.length;
 
-  setStatus('pushStatus', `Pushing 0 / ${total}…`, 'working');
+  setStatus('pushStatus', 'Checking calendar for existing events…', 'working');
   log('pushLog', `Starting — ${total} events to create`, 'info');
+  const existing = await loadExistingKeys(events);
 
-  for (const ev of parsedEvents) {
+  for (const ev of events) {
     try {
+      if (existing.has(eventKey(ev))) {
+        skipped++; done++;
+        document.getElementById('progressBar').style.width = Math.round((done / total) * 100) + '%';
+        log('pushLog', `↷ Already in calendar: ${ev.title}`, 'info');
+        continue;
+      }
       const body = {
         summary: ev.title,
         description: ev.description || '',
@@ -997,8 +1073,10 @@ async function pushToCalendar() {
       );
 
       if (!resp.ok) {
-        const err = await resp.json();
-        throw new Error(err.error?.message || resp.statusText);
+        const err = await resp.json().catch(() => ({}));
+        const detail = (err.error?.errors || []).map(x => x.reason + (x.message ? ': ' + x.message : '')).join('; ');
+        throw new Error((err.error?.message || resp.statusText) + (detail ? ' [' + detail + ']' : '')
+          + (ev.allDay ? '' : ` (start=${ev.start}, end=${ev.end})`));
       }
 
       done++;
@@ -1017,12 +1095,12 @@ async function pushToCalendar() {
   }
 
   if (errors === 0) {
-    setStatus('pushStatus', `All ${done} events created!`, 'done');
-    log('pushLog', `Done! ${done} events added to Google Calendar.`, 'ok');
+    setStatus('pushStatus', `${done - skipped} created` + (skipped ? `, ${skipped} already in calendar` : '') + '!', 'done');
+    log('pushLog', `Done! ${done - skipped} events added to Google Calendar` + (skipped ? ` (${skipped} already existed)` : '') + '.', 'ok');
     markDone(5);
     document.getElementById('step5').className = 'step done';
   } else {
-    setStatus('pushStatus', `${done} created, ${errors} failed`, 'error');
+    setStatus('pushStatus', `${done - skipped} created, ${errors} failed` + (skipped ? `, ${skipped} already existed` : ''), 'error');
     log('pushLog', `Finished with ${errors} error(s). Re-run to retry.`, 'warn');
   }
 }
